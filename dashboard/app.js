@@ -1,9 +1,5 @@
-// Token Radar's dashboard, model radar-10. It reads window.RADAR (written beside dashboard/ by
-// main.ts) and renders the board, a filterable table, and a per-protocol drawer with the model
-// inputs and farm plan. No network: every byte shown is in data.js. launchValueOf recomputes a
-// row's launch value — flat TVL when the board uses flat, the challenger value when Radar-3
-// passes the gate, else the log-space blend — priorityOf the unitless priority (launch value x
-// propensity, never dollars), propensityOf the fitted score, v2ImpliedOf the previous release.
+// Token Radar's dashboard, model radar-11. Reads window.RADAR and renders the board,
+// a filterable table, and a per-protocol drawer. No network: every byte shown is in data.js.
 (function () {
   'use strict';
 
@@ -31,9 +27,7 @@
   }
   function fmtMult(n) { return (Math.round(n * 10000) / 10000).toFixed(2) + 'x'; }
 
-  // The TVL anchor is one definition everywhere: each row carries its own category anchor in
-  // data.js (the traded-token median, shrunk by category), so the page recomputes a row from
-  // that anchor and checks the number board.json carries. Growth medians are board-wide.
+  // Each row carries its own category anchor; the page recomputes the row and checks board.json.
   function medianOf(values) {
     var s = values.slice().sort(function (a, b) { return a - b; });
     var n = s.length;
@@ -69,10 +63,7 @@
     var m = DATA.model;
     return 1 + m.chain_step * Math.min(Math.max((row.chains || []).length - 1, 0), m.chain_max_steps);
   }
-  // Tokenization propensity, the same logistic model main.ts fits: the features in the fitted
-  // spec, standardised on the training set, through the fitted weights. The category rate
-  // leaves the row itself out, as the fit does. Constants 6, 365 and 30 are the PROPENSITY
-  // constants in lib/model.ts.
+  // Tokenization propensity: the logistic model main.ts fits; the category rate leaves the row out.
   function propensityOf(row) {
     var o = DATA.propensity;
     var cat = row.category || 'Other';
@@ -92,21 +83,24 @@
     var clipped = Math.max(-30, Math.min(30, z));
     return 1 / (1 + Math.exp(-clipped));
   }
-  // The flat TVL value and the radar value, blended in log space at the rolling-chosen alpha:
-  // alpha 1 is the radar formula alone, alpha 0 the flat multiple alone (the fallback when no
-  // blend passes the rolling gate). Mirrors blendedValue in lib/model.ts.
+  // Flat TVL and the radar value, blended in log space (see blendedValue in lib/model.ts).
   function flatValueOf(row) { return DATA.flat_multiple * row.tvl_usd; }
   function radarValueOf(row) {
     return Math.max(1, Math.round(tvlBaseOf(row) * growthFactorOf(row) * chainFactorOf(row)));
   }
-  // The Radar-3 challenger value, recomputed live: round 0.25 base times the challenger's own
-  // scale, the row's raw category-median anchor, the same growth and chain factors. Mirrors
-  // challengerRowFactors in lib/challenger.ts; the anchor is the row's own, never recomputed.
+  // The Radar-3 challenger value, recomputed live from the row's raw anchor and its own
+  // growth factor (weight 0.35, no chain factor since radar-11). Mirrors challengerRowFactors.
+  function challengerGrowthOf(row) {
+    if (row.change_7d === null || row.change_7d === undefined) return 1;
+    var med = CTX.catMedian[row.category || 'Other'];
+    if (med === null || med === undefined) return 1;
+    return 1 + 0.35 * Math.tanh((row.change_7d - med) / 25);
+  }
   function challengerValueOf(row) {
     var c = DATA.challenger;
     if (!c) return null;
-    var base = 0.25 * c.scale_k3 * Math.pow(row.tvl_usd, 0.85) * Math.pow(row.radar3_tvl_median, 0.15);
-    return Math.max(1, Math.round(base * growthFactorOf(row) * chainFactorOf(row)));
+    var base = 0.25 * c.scale_k3 * Math.pow(row.tvl_usd, 0.71) * Math.pow(row.radar3_tvl_median, 0.11);
+    return Math.max(1, Math.round(base * challengerGrowthOf(row)));
   }
   function valueIfLaunchesOf(row) {
     if (DATA.model_contest && DATA.model_contest.board_model === 'challenger') return challengerValueOf(row);
@@ -117,8 +111,7 @@
     if (alpha <= 0) return Math.max(1, Math.round(flat));
     return Math.max(1, Math.round(Math.exp(alpha * Math.log(Math.max(1, radar)) + (1 - alpha) * Math.log(Math.max(1, flat)))));
   }
-  // The propensity-weighted priority: launch value times propensity, a unitless sort aid — never
-  // dollars, never an expected value.
+  // The propensity-weighted priority: launch value times propensity, a unitless sort aid.
   function priorityOf(row) {
     return Math.round(valueIfLaunchesOf(row) * propensityOf(row) * 100) / 100;
   }
@@ -131,8 +124,7 @@
   }
   function propensityBand(p) { return p >= 0.66 ? 'High' : p >= 0.33 ? 'Medium' : 'Low'; }
 
-  // The previous release's value, recomputed live: linear TVL, clamped growth weighted 0.7,
-  // a maturity factor, 4% a chain.
+  // The previous release's value, recomputed live.
   function v2ImpliedOf(row) {
     var growth = Math.min(150, Math.max(-50, row.change_7d === null || row.change_7d === undefined ? 0 : row.change_7d));
     var growthMult = 1 + (growth / 100) * 0.7;
@@ -164,8 +156,7 @@
     return node;
   }
 
-  // The farm plan shown in the drawer is the one board.json carries for the row, derived by
-  // main.ts from the protocol's own record — the page does not re-derive it.
+  // The drawer shows the farm plan board.json carries; the page does not re-derive it.
   function chainOf(p) { return p.chains && p.chains.length > 0 ? p.chains[0] : 'its main chain'; }
   function holdDaysFor(age) {
     if (age === null || age === undefined) return 30;
@@ -173,10 +164,8 @@
     if (age < 365) return 45;
     return 30;
   }
-  // Gas comes from the backend: board.json carries each row's gas total, computed once in
-  // lib/model.ts — the page displays it, never recomputes it. The transaction count is
-  // arithmetic on the hold alone: 3 fixed (approve, deposit, withdraw) plus one weekly
-  // action, so a 30-day hold runs 7, 45 days 9, 60 days 11.
+  // Gas comes from the backend (board.json). Transaction count is arithmetic on the hold:
+  // 3 fixed plus one weekly, so 30 days runs 7, 45 days 9, 60 days 11.
   function gasTransactionsFor(holdDays) { return 3 + Math.floor(holdDays / 7); }
   function fmtTvl(n) {
     if (n >= 1e9) return '$' + (n / 1e9).toFixed(2) + 'B';
@@ -280,8 +269,6 @@
     return el('section', { class: 'spot', 'aria-label': 'Top three by launch value' }, cards);
   }
 
-  // Distribution of implied value as one inline SVG from the rows in data.js: eight
-  // log-spaced bands, bar height by row count.
   function distributionChart() {
     var bands = [
       { min: 100e6, label: '≥$100M' }, { min: 50e6, label: '$50–100M' }, { min: 20e6, label: '$20–50M' },
@@ -315,7 +302,6 @@
     );
   }
 
-  // Top five categories by total launch value.
   function categoryStrip() {
     var byCat = {};
     DATA.rows.forEach(function (r) {
@@ -349,16 +335,19 @@
     );
   }
 
-  // Radar-2 versus radar-10: the build computes the correlation and movers; the page renders them.
-  // The rolling sentence reads the validation in data.js, so it says flat when the board uses
-  // flat and names the blend when a blend passes the gate.
   function rollingSentence() {
     var r = DATA.rolling;
-    if (!r) return 'Radar-10 measures growth against the protocol\'s own category, drops the age discount, and keeps propensity out of the dollar value.';
+    if (!r) return 'Radar-11 measures growth against the protocol\'s own category, drops the age discount, and keeps propensity out.';
+    var ch = DATA.model_contest && DATA.model_contest.board_model === 'challenger';
+    if (ch) {
+      var cr = DATA.challenger.rolling;
+      var cp = Math.round((1 - cr.pooled_miss_123 / cr.flat_pooled_123) * 100);
+      return 'Radar-11 ranks by the Radar-3 challenger value: ' + cp + '% below flat on blocks 1–3, ' + cr.better_123 + '/3 blocks better, and the held-out block does not veto it. Growth is measured against the protocol\'s own category; the age discount is dropped; propensity stays out.';
+    }
     var best = Math.min.apply(null, r.pooled_miss_by_alpha);
     var pct = Math.round((1 - best / r.flat_pooled_miss) * 100);
-    if (r.board_uses_flat) return 'Radar-10 ranks by the flat TVL multiple: no blend beats flat out of time — the best is only ' + pct + '% below flat on blocks 1–3, short of the gate\'s 10%, and the held-out block can only veto — so the radar formula stays an auxiliary valuation. Growth is measured against the protocol\'s own category, the age discount is dropped, and propensity stays out.';
-    return 'Radar-10 blends the radar formula with flat TVL at alpha ' + r.chosen_alpha + ' in log space — the best blend is ' + pct + '% below flat on blocks 1–3, and the held-out block does not veto it. Growth is measured against the protocol\'s own category, the age discount is dropped, and propensity stays out of the dollar value.';
+    if (r.board_uses_flat) return 'Radar-11 ranks by the flat TVL multiple: no blend beats flat out of time — the best is only ' + pct + '% below flat on blocks 1–3, short of the gate\'s 10%, and the held-out block can only veto — so the radar formula stays an auxiliary valuation. Growth is measured against the protocol\'s own category; the age discount is dropped; propensity stays out.';
+    return 'Radar-11 blends the radar formula with flat TVL at alpha ' + r.chosen_alpha + ' in log space — the best blend is ' + pct + '% below flat on blocks 1–3, and the held-out block does not veto it. Growth is measured against the protocol\'s own category; the age discount is dropped; propensity stays out.';
   }
   function comparisonPanel() {
     var comp = DATA.comparison;
@@ -366,13 +355,13 @@
     var mover = function (m) {
       return el('div', { class: 'mover' },
         el('b', { text: m.name }),
-        el('span', { class: 'num', text: 'radar-2 #' + m.v2_rank + '  →  radar-10 #' + m.current_rank }),
+        el('span', { class: 'num', text: 'radar-2 #' + m.v2_rank + '  →  radar-11 #' + m.current_rank }),
         el('span', { class: 'sub', text: m.reason })
       );
     };
-    return el('section', { class: 'panel compare', 'aria-label': 'Radar-2 vs radar-10' },
+    return el('section', { class: 'panel compare', 'aria-label': 'Radar-2 vs radar-11' },
       el('div', { class: 'overview-head' },
-        el('h2', { text: 'Radar-2 vs radar-10' }),
+        el('h2', { text: 'Radar-2 vs radar-11' }),
         el('p', { class: 'sub', text: 'Spearman ' + comp.spearman.toFixed(2) + '. ' + rollingSentence() })
       ),
       el('div', { class: 'movers' },
@@ -388,16 +377,13 @@
     );
   }
 
-  // Champion vs challenger: Flat, Radar-3 and Radar-9 on the same snapshot, the same splits
-  // and the same two-stage gate. The build computes the table; the page renders it. The
-  // historical dev scores are reference only — different batches, different opponents.
   function contestPanel() {
     var c = DATA.model_contest;
     if (!c) return null;
     var flat = c.rows[0], r3 = c.rows[1];
     var pct = Math.round((1 - r3.rolling_pooled_miss / flat.rolling_pooled_miss) * 100);
     var verdict = c.challenger_passed
-      ? 'Radar-3 passes the two-stage gate, so the board runs the challenger value.'
+      ? 'Radar-3 passes the two-stage gate — the board runs the challenger value.'
       : 'Radar-3 fails the gate — pooled x' + r3.rolling_pooled_miss.toFixed(2) + ' vs flat x' + flat.rolling_pooled_miss.toFixed(2) + ' is only ' + pct + '% below flat (needs 10%), and block 4 vetoes — flat stays champion.';
     var row = function (m) {
       return el('tr', null,
@@ -431,7 +417,6 @@
     );
   }
 
-  // Tokenization propensity and the holdout checks. Every number here comes from data.js.
   function propensityPanel() {
     var o = DATA.propensity;
     var h = DATA.holdout;
@@ -458,26 +443,26 @@
       el('p', { class: 'sub', text: 'Age ablation: log age lifts random-fold AUC (' + ab.b_with_age.oof_auc.toFixed(2) + ' vs ' + ab.a_no_age.oof_auc.toFixed(2) + ') but cuts time-split AUC (' + ab.b_with_age.ts_auc.toFixed(2) + ' vs ' + ab.a_no_age.ts_auc.toFixed(2) + ') — age is ' + (ab.kept_age ? 'kept' : 'dropped') + '.' }),
       el('p', { class: 'sub', text: 'Out-of-fold: ROC-AUC ' + o.roc_auc.toFixed(2) + ' · Brier ' + o.brier.toFixed(2) + ' (' + o.brier_baseline.toFixed(2) + ' always guessing the ' + Math.round(o.base_rate * 100) + '% base rate) · log loss ' + o.log_loss.toFixed(2) + ' (' + o.log_loss_baseline.toFixed(2) + '). Calibration: ' + cal + '.' }),
       el('p', { class: 'sub', text: 'By time — fitted before ' + ts.split + ', scored on the ' + ts.n + ' after — AUC ' + ts.roc_auc.toFixed(2) + ', Brier ' + ts.brier.toFixed(2) + ' (' + ts.brier_baseline.toFixed(2) + ' always guessing the training base rate), log loss ' + ts.log_loss.toFixed(2) + ' (' + ts.log_loss_baseline.toFixed(2) + ').' + (ts.brier > ts.brier_baseline || ts.log_loss > ts.log_loss_baseline ? ' Below baseline on the time split — no reliable cross-period predictive power.' : '') }),
-      el('p', { class: 'sub', text: 'Checked on the ' + h.loo_n + ' traded tokens, nested calibration — each test sample\'s scale comes from the others. Leave-one-out: median miss x' + h.loo_median_miss.toFixed(2) + ' vs x' + h.loo_flat_median_miss.toFixed(2) + ' flat; ' + Math.round(h.loo_within_2x * 100) + '% of caps land within 2x. By time — older half fits, newer half priced, split ' + h.bytime_split + ', ' + h.bytime_n + ' tokens — median miss x' + h.bytime_median_miss.toFixed(2) + ' vs x' + h.bytime_flat_median_miss.toFixed(2) + '. Scale drifts: old half\'s median log error ' + h.bytime_train_log_median.toFixed(2) + ', new half\'s ' + h.bytime_test_log_median.toFixed(2) + '. Value base 0.25 x ' + DATA.scale_k.toFixed(2) + ', the scale the traded tokens imply.' }),
+      el('p', { class: 'sub', text: 'Checked on the ' + h.loo_n + ' traded tokens, nested calibration — each test sample\'s scale comes from the others. Leave-one-out: median miss x' + h.loo_median_miss.toFixed(2) + ' vs x' + h.loo_flat_median_miss.toFixed(2) + ' flat; ' + Math.round(h.loo_within_2x * 100) + '% of caps land within 2x. By time — older half fits, newer half priced, split ' + h.bytime_split + ', ' + h.bytime_n + ' tokens — median miss x' + h.bytime_median_miss.toFixed(2) + ' vs x' + h.bytime_flat_median_miss.toFixed(2) + '. Scale drifts: old half\'s median log error ' + h.bytime_train_log_median.toFixed(2) + ', new half\'s ' + h.bytime_test_log_median.toFixed(2) + '. Value base 0.25 x ' + ((DATA.model_contest && DATA.model_contest.board_model === 'challenger') ? DATA.challenger.scale_k3 : DATA.scale_k).toFixed(2) + ', the scale the traded tokens imply.' }),
       el('p', { class: 'sub', text: 'Two layers. (1) The printed range is the value IF it launches, from the older half\'s leave-one-out errors (x' + h.range_lo_factor.toFixed(2) + '–x' + h.range_hi_factor.toFixed(2) + ' Historical range, P20–P80; P10–P90 x' + h.range_lo10_factor.toFixed(2) + '–x' + h.range_hi90_factor.toFixed(2) + '). (2) The propensity band is the launch uncertainty — P10–P90 is not an 80% confidence interval on the airdrop value. On by-time held-out caps, ' + Math.round(h.coverage_central60 * 100) + '% fall inside the printed range, ' + Math.round(h.coverage_1090 * 100) + '% inside P10–P90 — bands cut from the older half only; nominal targets 60% and 80%.' }),
       el('p', { class: 'sub', text: '758 protocols, accounted for: ' + accounting + '.' }),
-      el('p', { class: 'sub', text: 'Farm verdicts, judged per plan size: Farm needs the 1% net above $10 on the $1,000 plan; Marginal the 3% net above $0 — on $1,000, or on $10,000 when the small plan does not clear it; Skip neither. ' + vc.farm + ' Farm · ' + vc.marginal + ' Marginal · ' + vc.skip + ' Skip. Gas is per transaction — 7 for 30 days, 9 for 45, 11 for 60. Rewards are conditional on launch and a pro-rata drop, not expected returns. Gas sensitivity: at +50%, ' + flip50 + ' of the ' + vc.marginal + ' Marginals become Skip (0 robust); at +100%, ' + flip100 + ' do — the verdicts above do not change. Risks: protocol failure, impermanent loss, bridging costs.' }),
+      el('p', { class: 'sub', text: 'Farm verdicts, judged per plan size: Farm needs the 1% net above $10 on the $1,000 plan; Marginal the 3% net above $0 — on $1,000, or on $10,000 when the small plan does not clear it; Skip neither. ' + vc.farm + ' Farm · ' + vc.marginal + ' Marginal · ' + vc.skip + ' Skip. Gas is per transaction — 7 for 30 days, 9 for 45, 11 for 60. Rewards are conditional on launch and a pro-rata drop, not expected returns. Gas sensitivity: at +50%, ' + flip50 + ' of the ' + vc.marginal + ' Marginals become Skip (' + (vc.marginal - flip50) + ' robust); at +100%, ' + flip100 + ' do — the verdicts above do not change. Risks: protocol failure, impermanent loss, bridging costs.' }),
     );
   }
 
-  // Strict rolling time validation: the 95 dated traded tokens, earliest 47 as the training
-  // set, the rest in four blocks of 12, each block priced only from data before it. The gate
-  // runs in two stages: blocks 1–3 pick (pooled miss at least 10% below flat, at least 2 of
-  // 3 blocks better), block 4 only vetoes (not more than 10% worse than flat). When no blend
-  // passes, the board uses flat TVL. The category-multiple experiment runs the same gate.
+  // Strict rolling validation: 95 dated traded tokens, earliest 47 train, rest in four blocks
+  // of 12, each priced only from data before it. Blocks 1–3 pick, block 4 only vetoes.
   function rollingPanel() {
     var r = DATA.rolling;
     if (!r) return null;
     var best = Math.min.apply(null, r.pooled_miss_by_alpha);
     var pct = Math.round((1 - best / r.flat_pooled_miss) * 100);
-    var gateText = r.board_uses_flat
-      ? 'No blend passes the two-stage gate: on blocks 1–3 the best blend is only ' + pct + '% below flat (needs 10%), and the held-out block can only veto — so the board ranks by flat TVL and the radar formula stays auxiliary.'
-      : 'Blend alpha ' + r.chosen_alpha + ' passes the gate: ' + pct + '% below flat on blocks 1–3, better on at least two of them, and the held-out block does not veto it — so the board ranks by the blended value.';
+    var ch = DATA.model_contest && DATA.model_contest.board_model === 'challenger';
+    var gateText = ch
+      ? 'Radar-3 passes the two-stage gate: pooled x' + DATA.challenger.rolling.pooled_miss_123.toFixed(2) + ' vs flat x' + DATA.challenger.rolling.flat_pooled_123.toFixed(2) + ' on blocks 1–3, ' + DATA.challenger.rolling.better_123 + '/3 blocks better, held-out block does not veto — so the board ranks by the challenger value.'
+      : r.board_uses_flat
+      ? 'No blend passes the two-stage gate: on blocks 1–3 the best blend is only ' + pct + '% below flat (needs 10%), held-out block only vetoes — so the board ranks by flat TVL and the radar formula stays auxiliary.'
+      : 'Blend alpha ' + r.chosen_alpha + ' passes the gate: ' + pct + '% below flat on blocks 1–3, better on at least two, held-out block does not veto — so the board ranks by the blended value.';
     var cm = r.cat_multiple;
     var catText = cm
       ? 'Category multiples (each category\'s median market-cap-to-TVL, shrunk toward the global median): pooled x' + cm.pooled_miss_123.toFixed(2) + ' vs flat x' + cm.flat_pooled_123.toFixed(2) + ' on blocks 1–3, ' + (cm.passed ? 'passing the gate — a better value model may exist; the board keeps flat.' : 'failing the gate — no better value model.')
@@ -650,7 +635,10 @@
     var m = DATA.model;
     var r = DATA.rolling;
     var flat = r && r.board_uses_flat;
-    var boardFormula = flat
+    var ch = DATA.model_contest && DATA.model_contest.board_model === 'challenger';
+    var boardFormula = ch
+      ? 'launch value = round(0.25 x ' + DATA.challenger.scale_k3.toFixed(4) + ' x tvl_usd^0.71 x raw_anchor^0.11 x (1 + 0.35 x tanh((change_7d - category_median_7d) / 25))) — the Radar-3 challenger value.'
+      : flat
       ? 'launch value = round(' + DATA.flat_multiple.toFixed(4) + ' x tvl_usd) — the flat TVL multiple, the median market-cap-to-TVL over traded tokens.'
       : 'launch value = round(exp(' + DATA.blend_alpha + ' x ln(radar value) + ' + (1 - DATA.blend_alpha).toFixed(2) + ' x ln(' + DATA.flat_multiple.toFixed(4) + ' x tvl_usd))) — the log-space blend at the rolling-chosen alpha.';
     var radarFormula = 'radar value = round(' + m.base_multiple.toFixed(4) + ' x tvl_usd^' + m.tvl_exponent + ' x anchor^' + m.median_exponent + ' x (1 + ' + m.growth_weight + ' x tanh((change_7d - category_median_7d) / ' + m.growth_scale + ')) x (1 + ' + m.chain_step + ' x min(chains - 1, ' + m.chain_max_steps + '))); anchor is the traded-token TVL median per category, shrunk toward the global median; priority = launch value x propensity, unitless.';
@@ -659,7 +647,9 @@
       el('p', { class: 'sub', text: 'One function scores every row. No name is special-cased, no row hand-picked.' }),
       el('div', { class: 'formula' }, boardFormula),
       el('div', { class: 'formula' }, (flat ? 'Auxiliary: ' : 'Radar value: ') + radarFormula),
-      el('p', { class: 'sub', text: flat
+      el('p', { class: 'sub', text: ch
+        ? 'The board runs the Radar-3 challenger value, which passes the two-stage gate (see the rolling table). TVL enters sub-linearly, anchored on the raw traded-token median per category: ten times bigger is worth about five times more, not ten. Growth is measured against the protocol\'s own category median; a short spike saturates. The base is 0.25 x ' + DATA.challenger.scale_k3.toFixed(2) + ', from the traded tokens\' median raw log error. Above-floor protocols the watchlist skips are ranked and flagged OFF LIST.'
+        : flat
         ? 'The board uses the flat multiple because no blend beats it out of time (see the rolling table): the radar formula stays an auxiliary valuation per row. In it, TVL enters sub-linearly, anchored on the traded-token median per category (global ' + fmtUsd(DATA.tvl_anchor_global) + ', shrunk by category): ten times bigger is worth about seven times more, not ten. Growth is measured against the protocol\'s own category median: outgrowing your own kind is the signal, and a short spike saturates instead of paying up to 2.05x. The base multiple is 0.25 x ' + DATA.scale_k.toFixed(2) + ', set by the traded tokens\' median raw log error under nested calibration. A protocol above the floor that the watchlist leaves out is ranked and flagged OFF LIST.'
         : 'TVL enters sub-linearly in the radar value, anchored on the traded-token median per category (global ' + fmtUsd(DATA.tvl_anchor_global) + ', shrunk by category): ten times bigger is worth about seven times more, not ten. Growth is measured against the protocol\'s own category median: outgrowing your own kind is the signal, and a short spike saturates instead of paying up to 2.05x. The base multiple is 0.25 x ' + DATA.scale_k.toFixed(2) + ', set by the traded tokens\' median raw log error under nested calibration. A protocol above the floor that the watchlist leaves out is ranked and flagged OFF LIST.' })
     );
@@ -686,8 +676,11 @@
     var hold = holdDaysFor(row.age_days);
     var ntx = gasTransactionsFor(hold);
     var boardUsesFlat = DATA.rolling && DATA.rolling.board_uses_flat;
-    var valueText = boardUsesFlat
-      ? 'Launch value is the flat TVL multiple (' + DATA.flat_multiple.toFixed(4) + ' x TVL): no blend of the radar formula beats flat out of time, so the board ranks by flat and the radar value is auxiliary. '
+    var boardUsesChallenger = DATA.model_contest && DATA.model_contest.board_model === 'challenger';
+    var valueText = boardUsesChallenger
+      ? 'Launch value is the Radar-3 challenger value: it passes the two-stage rolling gate, so the board ranks by it and flat and radar stay auxiliary. '
+      : boardUsesFlat
+      ? 'Launch value is the flat TVL multiple (' + DATA.flat_multiple.toFixed(4) + ' x TVL): no blend beats flat out of time, so the board ranks by flat and the radar value is auxiliary. '
       : 'Launch value blends radar with flat TVL in log space at alpha ' + DATA.blend_alpha + ', chosen by the strict rolling validation. ';
     var standing = row.category_tvl_rank !== null && row.category_tvl_rank !== undefined
       ? 'TVL rank ' + row.category_tvl_rank + ' in ' + (row.category || 'Other') + (row.category_growth_median !== null && row.category_growth_median !== undefined ? ', against a category median 7d growth of ' + fmtPct(row.category_growth_median) : '')
@@ -719,7 +712,7 @@
       ),
       el('p', { class: 'sub', text: valueText + 'Age with no token does not enter either value. The page recomputes this row as ' + fmtUsd(recomputed) + (match ? ', the same number board.json carries' : ', differing from the board') + ', its Radar-3 value as ' + fmtUsd(r3) + (r3match ? ', matching' : ', differing') + ', and its priority as ' + fmtNum(prio) + (prioMatch ? ', matching.' : ', differing.') + ' This is an estimate, not a price.' }),
       el('p', { class: 'sub', text: 'Two layers. (1) Value if it launches: ' + fmtUsd(row.range_lo_usd) + ' to ' + fmtUsd(row.range_hi_usd) + ' (Historical range, P20–P80), ' + fmtUsd(row.range_lo10_usd) + ' to ' + fmtUsd(row.range_hi90_usd) + ' (P10–P90), from the older half\'s holdout errors. (2) Whether it launches: propensity ' + Math.round(row.propensity * 100) + '% (' + propensityBand(row.propensity) + '), a cross-sectional score, not a calibrated chance. P10–P90 is not an 80% confidence interval on the final airdrop value. Farm verdict ' + row.farm_verdict + ' on a $' + row.farm_plan_size + ' plan (robust verdict at gas +50%: ' + row.robust_farm_verdict + '): ' + netsText + ', less ' + ntx + ' transactions of gas and the cost of the capital. Conditional on launch and a pro-rata drop — not an expected return.' }),
-      el('p', { class: 'sub', text: 'Under radar-2 it ranked #' + row.v2_rank + ' at ' + fmtUsd(row.v2_implied) + ' (recomputed ' + fmtUsd(v2recomputed) + (v2match ? ', matching.' : ', differing.') + ' Radar-10 ranks it #' + row.rank + '.' }),
+      el('p', { class: 'sub', text: 'Under radar-2 it ranked #' + row.v2_rank + ' at ' + fmtUsd(row.v2_implied) + ' (recomputed ' + fmtUsd(v2recomputed) + (v2match ? ', matching.' : ', differing.') + ' Radar-11 ranks it #' + row.rank + '.' }),
       standing ? el('p', { class: 'sub', text: standing + '.' }) : null
     ));
     var capital = row.farm_plan_size || 1000;

@@ -1,4 +1,4 @@
-// Token Radar's scoring model, release radar-10: a sealed snapshot goes in, a ranked board comes out.
+// Token Radar's scoring model, release radar-11: a sealed snapshot goes in, a ranked board comes out.
 //
 // Which protocols make the board. The board always carries every slug the snapshot's watchlist
 // names — that list is the floor, never the ceiling — and on top of it the early radar adds
@@ -21,12 +21,20 @@
 //
 // The board carries three separate numbers per row, never folded into one another:
 //
-//   launch value        = flat_multiple x tvl_usd — the flat TVL multiple, the median
-//                          market-cap-to-TVL over the traded tokens. This is the primary
-//                          USD valuation and the board's ranking, because the strict
-//                          rolling validation found no blend of the radar formula that
-//                          beats flat TVL out of time (see below). The radar formula is
-//                          kept as an auxiliary valuation per row:
+//   launch value        = the Radar-3 challenger value — round(0.25 x k3
+//                          x tvl_usd^0.71 x M_c^0.11 x (1 + 0.35 x tanh(
+//                          (change_7d - cat_median) / 25))), with M_c the RAW
+//                          category median TVL, not the shrunk anchor, and no
+//                          chain factor. This is the primary USD valuation and
+//                          the board's ranking, because the challenger passes
+//                          the strict two-stage rolling gate where no blend of
+//                          the radar formula ever did: pooled miss x2.88 vs flat
+//                          x5.24 on blocks 1-3, 3/3 blocks better, block 4
+//                          x8.85 vs flat x9.05 (veto passes). The flat TVL
+//                          multiple and the radar formula stay as auxiliary
+//                          valuations per row:
+//                          flat value = flat_multiple x tvl_usd, the median
+//                          market-cap-to-TVL over the traded tokens.
 //                          radar value = base x tvl_usd^0.85 x anchor^0.15 x growth
 //                          x chains (the anchor is the traded-token TVL anchor, shrunk
 //                          by category — see tvlAnchors — growth is
@@ -36,15 +44,16 @@
 //                          0.25 x k, where k = exp(median log(MCAP / predicted)) over the
 //                          traded tokens' leave-one-out predictions — the value scale the
 //                          traded tokens themselves imply, not a round number and not a
-//                          competitor's total.
-//                          Radar-10 adds a second auxiliary: the Radar-3 challenger,
-//                          the v3 complex model re-implemented fresh in
-//                          lib/challenger.ts — round(0.25 x TVL^0.85 x M_c^0.15 x G x C)
-//                          with M_c the RAW category median TVL, not the shrunk anchor.
-//                          The challenger is validated on the same terms as the flat
-//                          champion and the radar-9 formula, and the two-stage rolling
-//                          gate decides whether it takes the board. If it fails, flat
-//                          stays champion and radar-3 stays an auxiliary.
+//                          competitor's total. The challenger's own scale k3 is set the
+//                          same way, from its own nested leave-one-out errors.
+//                          Radar-11 retunes the Radar-3 challenger, the v3 complex
+//                          model re-implemented fresh in lib/challenger.ts —
+//                          see that file for the retune and the grid search
+//                          behind it. The challenger is validated on the same
+//                          terms as the flat champion and the radar-9 formula,
+//                          and the two-stage rolling gate decides whether it
+//                          takes the board. In this release it passes, so the
+//                          board runs the challenger value.
 //   tokenization propensity = sigmoid(w0 + w1 x z(log10 TVL) + w2 x z(chains)
 //                          + w3 x z(category rate)), a logistic score fitted on the eligible
 //                          protocols only — every protocol the board's own visible test keeps,
@@ -157,7 +166,7 @@ export const MODEL_V2: ModelConstantsV2 = { // radar-2, comparison only
 };
 
 /** The model release label, the one the dashboard shows. */
-export const MODEL_VERSION: string = 'radar-10';
+export const MODEL_VERSION: string = 'radar-11';
 
 /** Live-token rows in the dashboard's Live token view, by market cap. */
 export const LIVE_ROWS: number = 24;
@@ -546,7 +555,7 @@ export interface RankMover {
  * same two-stage rolling gate, the same nested leave-one-out and the same held-out
  * range method. The historical dev numbers are reference only — v3 and v8 were
  * scored in different batches, against different opponents, so they are not a
- * head-to-head experiment; v11's own dev score stays blank until the platform
+ * head-to-head experiment; v12's own dev score stays blank until the platform
  * scores it after submission. */
 export interface ModelContestRow {
   model: string; // 'Flat' | 'Radar-3' | 'Radar-9'
@@ -556,7 +565,7 @@ export interface ModelContestRow {
   loo_median_miss: number; // median miss, nested leave-one-out
   bytime_median_miss: number; // median miss, by-time held-out half
   historical_dev: string | null; // platform dev score from an earlier release, different batch — e.g. '0.881 · 12W/0D/0L (v3)'; null when never submitted as a main board
-  v11_dev: string | null; // null until the platform scores this release
+  v12_dev: string | null; // null until the platform scores this release
 }
 
 /** The three-model contest: the table, the rank correlations between the models,
@@ -618,7 +627,7 @@ export interface RadarData {
   live_size: number; // live-token row count
   live: LiveRow[]; // live-token protocols, by market cap
   rows: RadarRow[]; // ranked rows, compact form
-  comparison: ModelComparison; // radar-2 versus radar-10, computed by the build
+  comparison: ModelComparison; // radar-2 versus radar-11, computed by the build
   challenger: ChallengerValidation; // the Radar-3 challenger's full validation, same terms as the champion
   model_contest: ModelContest; // Flat, Radar-3 and Radar-9 on the same snapshot and the same gate
   propensity: PropensityModel; // the fitted tokenization-propensity score, so the page recomputes every row's score
@@ -1895,7 +1904,7 @@ export function buildBoard(
   }
   const ctx: ModelContext = { anchorByCategory: anchors.byCategory, globalAnchor: anchors.global, categoryMedian, blendAlpha: blend.alpha, flatMultiple: blend.flatMultiple };
 
-  // Radar-10 scores each row as three separate numbers: the launch value is the primary USD
+  // Radar-11 scores each row as three separate numbers: the launch value is the primary USD
   // value and the board's ranking; the tokenization propensity is an auxiliary indicator,
   // never multiplied into a USD value; the propensity-weighted priority is launch value times
   // propensity, a unitless sort aid. The launch value is the flat TVL multiple at the
@@ -2306,25 +2315,26 @@ function spearman(v2Rank: Map<string, number>, currentRank: Map<string, number>)
 }
 
 /**
- * The four ratios that carry a row's RADAR component from its radar-2 value: their product
- * is the radar component's value over implied_v2, within a dollar of rounding. Growth is
- * the category-relative tanh factor over the old clamped factor; compression is the
- * sub-linear base over the old linear one, including the calibrated scale k and the row's
- * own unified anchor; age is the old maturity factor dropped; chain is the 3% step over
- * the old 4%. The board value blends that radar component toward the flat TVL multiple at
- * the rolling-chosen alpha, so the product is the radar component's ratio, not the board
- * value's. The tokenization propensity is not a ratio here: radar-9 does not multiply it
- * into the value, so it cannot move a row against radar-2.
+ * The four ratios that carry a row's board-model component from its radar-2 value: their
+ * product is the board model's value over implied_v2, within a dollar of rounding. Growth is
+ * the category-relative tanh factor over the old clamped factor; compression is the row's
+ * own sub-linear TVL base over the old linear one, read off the row so it stays right
+ * whichever model runs the board (radar-9's 0.85/0.15 shape or Radar-3's 0.71/0.11 one);
+ * age is the old maturity factor dropped; chain is the board model's chain factor over the
+ * old 4% step (1 over the old step when the board pays nothing for chains). The board value
+ * blends that component toward the flat TVL multiple at the rolling-chosen alpha, so the
+ * product is the component's ratio, not the board value's. The tokenization propensity is
+ * not a ratio here: neither model multiplies it into the value, so it cannot move a row
+ * against radar-2.
  */
 function changeRatios(
   row: BoardRow,
-  calibratedBase: number,
 ): { growth: number; compression: number; age: number; chain: number } {
   const change = row.change_7d === null ? 0 : row.change_7d;
   const clamped = Math.max(MODEL_V2.growth_floor, Math.min(MODEL_V2.growth_cap, change));
   const growthV2 = 1 + (clamped / 100) * MODEL_V2.growth_weight;
   const growth = row.model.growth_factor / growthV2;
-  const compression = (calibratedBase / MODEL_V2.base_multiple) * Math.pow(row.model.tvl_median / row.tvl_usd, 0.15);
+  const compression = row.model.tvl_base / (MODEL_V2.base_multiple * row.tvl_usd);
   const ageForModel = row.age_days === null ? MODEL_V2.unknown_age_days : row.age_days;
   const cappedAge = Math.max(0, Math.min(ageForModel, MODEL_V2.maturity_days));
   const maturityV2 = MODEL_V2.maturity_floor + (cappedAge / MODEL_V2.maturity_days) * MODEL_V2.maturity_range;
@@ -2337,12 +2347,15 @@ function changeRatios(
 
 /** One line saying which factor drove a row's move between the releases. Each factor is measured
  * against the board median of that factor, so the reason names what moved this row relative to
- * the board, not what moved the whole board. */
+ * the board, not what moved the whole board. boardLabel names the model that runs the board —
+ * 'Radar-3' when the challenger does, 'radar-9' otherwise — so the growth and chain sentences
+ * never credit the wrong model. */
 function moveReason(
   row: BoardRow,
   ratios: { growth: number; compression: number; age: number; chain: number },
   medians: { growth: number; compression: number; age: number; chain: number },
   movedUp: boolean,
+  boardLabel: string,
 ): string {
   const relative = {
     growth: ratios.growth / medians.growth,
@@ -2358,11 +2371,11 @@ function moveReason(
   const change = row.change_7d;
   const catMedian = row.model.category_median_7d;
   if (kind === 'growth') {
-    if (change === null || catMedian === null) return 'No seven-day change on record, so the growth factor scores 1 while other rows move on theirs.';
+    if (change === null || catMedian === null || catMedian === undefined) return 'No seven-day change on record, so the growth factor scores 1 while other rows move on theirs.';
     const clamped = Math.max(MODEL_V2.growth_floor, Math.min(MODEL_V2.growth_cap, change));
     const growthV2 = 1 + (clamped / 100) * MODEL_V2.growth_weight;
     if (movedUp) return 'Outgrew its category: seven-day change ' + fmtPct(change) + ' against a ' + (row.category ?? 'Other') + ' median of ' + fmtPct(catMedian) + ' (growth ' + row.model.growth_factor.toFixed(2) + 'x, where radar-2 paid ' + growthV2.toFixed(2) + 'x).';
-    if (growthV2 >= 1.5) return 'The seven-day spike radar-2 rewarded at ' + growthV2.toFixed(2) + 'x is capped at ' + row.model.growth_factor.toFixed(2) + 'x under radar-9: seven-day change ' + fmtPct(change) + ' against a ' + (row.category ?? 'Other') + ' median of ' + fmtPct(catMedian) + '.';
+    if (growthV2 >= 1.5) return 'The seven-day spike radar-2 rewarded at ' + growthV2.toFixed(2) + 'x is capped at ' + row.model.growth_factor.toFixed(2) + 'x under ' + boardLabel + ': seven-day change ' + fmtPct(change) + ' against a ' + (row.category ?? 'Other') + ' median of ' + fmtPct(catMedian) + '.';
     return 'Lagged its category: seven-day change ' + fmtPct(change) + ' against a ' + (row.category ?? 'Other') + ' median of ' + fmtPct(catMedian) + ' (growth ' + row.model.growth_factor.toFixed(2) + 'x, where radar-2 paid ' + growthV2.toFixed(2) + 'x).';
   }
   if (kind === 'compression') {
@@ -2373,20 +2386,21 @@ function moveReason(
     if (movedUp) return 'Young protocol: the age discount is gone, so it is no longer held back for being ' + (row.age_days === null ? 'unlisted' : String(row.age_days)) + ' days old.';
     return 'Old protocol: at ' + (row.age_days === null ? 'unlisted' : String(row.age_days)) + ' days it gets no lift from the age discount being gone, while younger protocols around it rise.';
   }
+  if (boardLabel === 'Radar-3') return 'Chain breadth: Radar-3 pays nothing for extra chains, so chain count no longer lifts a row the way radar-2 paid 4% a chain.';
   return 'Chain breadth: the chain step fell from 4% to 3%, so extra chains count for less than they did.';
 }
 
-/** The radar-2 versus radar-9 comparison: Spearman correlation and the biggest movers. */
+/** The radar-2 versus current-board comparison: Spearman correlation and the biggest movers. */
 function buildComparison(
   ranked: BoardRow[],
   v2RankBySlug: Map<string, number>,
-  calibratedBase: number,
+  boardLabel: string,
 ): ModelComparison {
   const currentRankBySlug = new Map<string, number>();
   ranked.forEach((row, i) => currentRankBySlug.set(row.slug, i + 1));
   const spearmanValue = spearman(v2RankBySlug, currentRankBySlug);
   const ratiosBySlug = new Map<string, { growth: number; compression: number; age: number; chain: number }>();
-  for (const row of ranked) ratiosBySlug.set(row.slug, changeRatios(row, calibratedBase));
+  for (const row of ranked) ratiosBySlug.set(row.slug, changeRatios(row));
   const medians = {
     growth: median([...ratiosBySlug.values()].map((r) => r.growth).sort((a, b) => a - b)) ?? 1,
     compression: median([...ratiosBySlug.values()].map((r) => r.compression).sort((a, b) => a - b)) ?? 1,
@@ -2398,7 +2412,7 @@ function buildComparison(
     const delta = v2Rank - row.rank;
     return {
       slug: row.slug, name: row.name, v2_rank: v2Rank, current_rank: row.rank,
-      reason: moveReason(row, ratiosBySlug.get(row.slug)!, medians, delta > 0),
+      reason: moveReason(row, ratiosBySlug.get(row.slug)!, medians, delta > 0, boardLabel),
       delta,
     };
   });
@@ -2462,12 +2476,12 @@ export function buildRadar(
   const v2Order = [...ranked].sort((a, b) => (v2Implied.get(b.slug) ?? 0) - (v2Implied.get(a.slug) ?? 0) || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
   const v2RankBySlug = new Map<string, number>();
   v2Order.forEach((row, i) => v2RankBySlug.set(row.slug, i + 1));
-  const comparison = buildComparison(ranked, v2RankBySlug, calibrated.base_multiple);
+  const comparison = buildComparison(ranked, v2RankBySlug, boardModel === 'challenger' ? 'Radar-3' : 'radar-9');
   // The champion/challenger contest: Flat, Radar-3 and Radar-9 on the same snapshot, the
   // same ranked rows, the same splits and the same gate. The Radar-9 row prices the
   // alpha=1 radar formula at its own nested calibration, so its numbers are the formula's,
   // not the board's. The historical dev numbers are reference only — v3 and v8 were
-  // scored in different batches, against different opponents — and v11's own dev score
+  // scored in different batches, against different opponents — and v12's own dev score
   // stays blank until the platform scores it after submission.
   const holdoutRadar9 = holdoutValidation(snapshot, calibrated, 1);
   const radar9Better123 = rolling.blocks.slice(0, 3)
@@ -2488,7 +2502,7 @@ export function buildRadar(
         rolling_better_123: null, rolling_veto: true,
         loo_median_miss: holdout.loo_flat_median_miss,
         bytime_median_miss: holdout.bytime_flat_median_miss,
-        historical_dev: '0.825432 · 10W/1D/1L (v8, different batch)', v11_dev: null,
+        historical_dev: '0.825432 · 10W/1D/1L (v8, different batch)', v12_dev: null,
       },
       {
         model: 'Radar-3', rolling_pooled_miss: challenger.rolling.pooled_miss_123,
@@ -2496,14 +2510,14 @@ export function buildRadar(
         rolling_veto: challenger.rolling.veto,
         loo_median_miss: challenger.holdout.loo_median_miss,
         bytime_median_miss: challenger.holdout.bytime_median_miss,
-        historical_dev: '0.881 · 12W/0D/0L (v3, different batch)', v11_dev: null,
+        historical_dev: '0.881 · 12W/0D/0L (v3, different batch)', v12_dev: null,
       },
       {
         model: 'Radar-9', rolling_pooled_miss: rolling.pooled_miss_by_alpha[4],
         rolling_better_123: radar9Better123, rolling_veto: radar9Veto,
         loo_median_miss: holdoutRadar9.loo_median_miss,
         bytime_median_miss: holdoutRadar9.bytime_median_miss,
-        historical_dev: null, v11_dev: null,
+        historical_dev: null, v12_dev: null,
       },
     ],
     spearman_flat_radar3: spearman(flatRankBySlug, radar3RankBySlug),

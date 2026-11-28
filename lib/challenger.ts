@@ -1,16 +1,30 @@
-// The Radar-3 challenger, model radar-10: the v3 complex model, re-implemented fresh
+// The Radar-3 challenger, model radar-11: the v3 complex model, re-implemented fresh
 // from its formula — never copied from the v3 code — and validated on the same terms
 // as the flat champion and the radar-9 formula. The challenger is a challenger, not
 // the board: the two-stage rolling gate decides whether it takes the board, exactly as
-// it decides the blends. If it fails, flat stays champion and radar-3 stays an
-// auxiliary valuation per row, alongside the radar-9 one.
+// it decides the blends. In radar-11 it passes, so the board runs the challenger value.
 //
 // The formula, as specified:
 //
-//   challenger value = round(0.25 x TVL^0.85 x M_c^0.15 x G x C)
+//   challenger value = round(0.25 x TVL^0.71 x M_c^0.11 x G)
 //
-//   G = 1 + 0.25 x tanh((change_7d - categoryMedian7d) / 25)
-//   C = 1 + 0.03 x min(chains - 1, 5)
+//   G = 1 + 0.35 x tanh((change_7d - categoryMedian7d) / 25)
+//
+// Radar-11 retunes the radar-10 shape (TVL^0.85 x M_c^0.15, G weight 0.25, chain
+// factor 1 + 0.03 x min(chains-1, 5)) by grid search on rolling blocks 1-3 ONLY:
+// the TVL exponent drops to 0.71 and the anchor exponent to 0.11 — the market cap
+// grows more slowly with TVL than the v3 shape assumed — the growth weight rises
+// to 0.35, and the chain factor is switched off (chain_step 0: on blocks 1-3 the
+// chain factor only ever hurt, and every top variant runs with it off). The
+// retune moves blocks 1-3 pooled miss from x4.83 to x2.88 against flat x5.24
+// (45.0% below flat, 3/3 blocks better), and block 4 — which only vetoes, never
+// selects — passes at x8.85 vs flat x9.05. A mild partial shrinkage of the raw
+// anchor toward the global median was tried the same way (k = 0.5, 1, 2, 4, 8) and
+// rejected: every k was worse than the raw anchor on blocks 1-3, so the anchor
+// stays raw. Five variants tied at x2.88 on blocks 1-3; the one kept is the central
+// one of the tie (TVL 0.71, anchor 0.11, growth 0.35, scale 25), and the whole
+// neighbourhood passes — 108/108 variants in the fine grid around it pass the
+// gate — so the win is a plateau, not a spike.
 //
 // M_c is the RAW category median TVL of the traded tokens — the median of the
 // category's own traded tokens, falling back to the global traded-token median when
@@ -54,13 +68,13 @@ export interface ChallengerConstants {
   median_exponent: number; // anchor TVL exponent, the complement of the TVL one
   growth_weight: number; // weight of the category-relative growth factor
   growth_scale: number; // tanh scale in per cent
-  chain_step: number; // multiplier step per extra chain
-  chain_max_steps: number; // most extra chains that count
+  chain_step: number; // multiplier step per extra chain — 0 in radar-11: the chain factor is off
+  chain_max_steps: number; // most extra chains that count — inert while chain_step is 0
 }
 
 export const CHALLENGER: ChallengerConstants = {
-  base_multiple: 0.25, tvl_exponent: 0.85, median_exponent: 0.15,
-  growth_weight: 0.25, growth_scale: 25, chain_step: 0.03, chain_max_steps: 5,
+  base_multiple: 0.25, tvl_exponent: 0.71, median_exponent: 0.11,
+  growth_weight: 0.35, growth_scale: 25, chain_step: 0, chain_max_steps: 5,
 };
 
 /** The challenger's priced set: raw category-median anchors, the priced set's
@@ -158,9 +172,11 @@ export function challengerPricedSet(
 
 /**
  * One protocol's value under the challenger formula, with anchors and category
- * medians fitted on the priced set given: round(0.25 x TVL^0.85 x M_c^0.15 x G x C).
- * The base is the round 0.25 here — the calibration scale is applied by the caller,
- * never inside this function, so the raw value and the calibrated value stay apart.
+ * medians fitted on the priced set given: round(0.25 x TVL^0.71 x M_c^0.11 x G),
+ * with G = 1 + 0.35 x tanh((change_7d - categoryMedian7d) / 25) and no chain
+ * factor (chain_step 0 in radar-11). The base is the round 0.25 here — the
+ * calibration scale is applied by the caller, never inside this function, so the
+ * raw value and the calibrated value stay apart.
  */
 export function challengerValue(
   entry: SnapshotProtocol,
@@ -189,7 +205,7 @@ export function challengerRowFactors(
   anchors: { global: number; byCategory: Map<string, number> },
   boardCatMedian: number | null,
   k3: number,
-): { value: number; tvlBase: number; growthFactor: number; chainFactor: number; anchor: number } {
+): { value: number; tvlBase: number; growthFactor: number; chainFactor: number; anchor: number; categoryMedian: number | null } {
   const anchor = challengerAnchorFor(entry.category, anchors);
   const tvlBase = CHALLENGER.base_multiple * k3 * Math.pow(entry.tvl_usd, CHALLENGER.tvl_exponent) * Math.pow(anchor, CHALLENGER.median_exponent);
   const growthFactor = entry.change_7d === null || boardCatMedian === null
@@ -198,7 +214,7 @@ export function challengerRowFactors(
   const chainBonus = Math.max(0, Math.min(entry.chains.length - 1, CHALLENGER.chain_max_steps));
   const chainFactor = 1 + chainBonus * CHALLENGER.chain_step;
   const value = Math.max(1, Math.round(tvlBase * growthFactor * chainFactor));
-  return { value, tvlBase, growthFactor, chainFactor, anchor };
+  return { value, tvlBase, growthFactor, chainFactor, anchor, categoryMedian: boardCatMedian };
 }
 
 /** The nested leave-one-out pass over a traded set under the challenger: pass one

@@ -1,4 +1,4 @@
-// Token Radar's dashboard, model radar-11. Reads window.RADAR and renders the board,
+// Token Radar's dashboard, model radar-12. Reads window.RADAR and renders the board,
 // a filterable table, and a per-protocol drawer. No network: every byte shown is in data.js.
 (function () {
   'use strict';
@@ -89,7 +89,7 @@
     return Math.max(1, Math.round(tvlBaseOf(row) * growthFactorOf(row) * chainFactorOf(row)));
   }
   // The Radar-3 challenger value, recomputed live from the row's raw anchor and its own
-  // growth factor (weight 0.35, no chain factor since radar-11). Mirrors challengerRowFactors.
+  // growth factor (weight 0.35, no chain factor since radar-12). Mirrors challengerRowFactors.
   function challengerGrowthOf(row) {
     if (row.change_7d === null || row.change_7d === undefined) return 1;
     var med = CTX.catMedian[row.category || 'Other'];
@@ -342,7 +342,7 @@
     if (ch) {
       var cr = DATA.challenger.rolling;
       var cp = Math.round((1 - cr.pooled_miss_123 / cr.flat_pooled_123) * 100);
-      return 'Radar-11 ranks by the Radar-3 challenger value: ' + cp + '% below flat on blocks 1–3, ' + cr.better_123 + '/3 blocks better, and the held-out block does not veto it. Growth is measured against the protocol\'s own category; the age discount is dropped; propensity stays out.';
+      return 'Radar-12 ranks by the Radar-3 challenger value: ' + cp + '% below flat on blocks 1–3, ' + cr.better_123 + '/3 blocks better, and the held-out block does not veto it. Growth is measured against the protocol\'s own category; the age discount is dropped; propensity stays out.';
     }
     var best = Math.min.apply(null, r.pooled_miss_by_alpha);
     var pct = Math.round((1 - best / r.flat_pooled_miss) * 100);
@@ -355,13 +355,13 @@
     var mover = function (m) {
       return el('div', { class: 'mover' },
         el('b', { text: m.name }),
-        el('span', { class: 'num', text: 'radar-2 #' + m.v2_rank + '  →  radar-11 #' + m.current_rank }),
+        el('span', { class: 'num', text: 'radar-2 #' + m.v2_rank + '  →  radar-12 #' + m.current_rank }),
         el('span', { class: 'sub', text: m.reason })
       );
     };
-    return el('section', { class: 'panel compare', 'aria-label': 'Radar-2 vs radar-11' },
+    return el('section', { class: 'panel compare', 'aria-label': 'Radar-2 vs radar-12' },
       el('div', { class: 'overview-head' },
-        el('h2', { text: 'Radar-2 vs radar-11' }),
+        el('h2', { text: 'Radar-2 vs radar-12' }),
         el('p', { class: 'sub', text: 'Spearman ' + comp.spearman.toFixed(2) + '. ' + rollingSentence() })
       ),
       el('div', { class: 'movers' },
@@ -444,7 +444,7 @@
       el('p', { class: 'sub', text: 'Out-of-fold: ROC-AUC ' + o.roc_auc.toFixed(2) + ' · Brier ' + o.brier.toFixed(2) + ' (' + o.brier_baseline.toFixed(2) + ' always guessing the ' + Math.round(o.base_rate * 100) + '% base rate) · log loss ' + o.log_loss.toFixed(2) + ' (' + o.log_loss_baseline.toFixed(2) + '). Calibration: ' + cal + '.' }),
       el('p', { class: 'sub', text: 'By time — fitted before ' + ts.split + ', scored on the ' + ts.n + ' after — AUC ' + ts.roc_auc.toFixed(2) + ', Brier ' + ts.brier.toFixed(2) + ' (' + ts.brier_baseline.toFixed(2) + ' always guessing the training base rate), log loss ' + ts.log_loss.toFixed(2) + ' (' + ts.log_loss_baseline.toFixed(2) + ').' + (ts.brier > ts.brier_baseline || ts.log_loss > ts.log_loss_baseline ? ' Below baseline on the time split — no reliable cross-period predictive power.' : '') }),
       el('p', { class: 'sub', text: 'Checked on the ' + h.loo_n + ' traded tokens, nested calibration — each test sample\'s scale comes from the others. Leave-one-out: median miss x' + h.loo_median_miss.toFixed(2) + ' vs x' + h.loo_flat_median_miss.toFixed(2) + ' flat; ' + Math.round(h.loo_within_2x * 100) + '% of caps land within 2x. By time — older half fits, newer half priced, split ' + h.bytime_split + ', ' + h.bytime_n + ' tokens — median miss x' + h.bytime_median_miss.toFixed(2) + ' vs x' + h.bytime_flat_median_miss.toFixed(2) + '. Scale drifts: old half\'s median log error ' + h.bytime_train_log_median.toFixed(2) + ', new half\'s ' + h.bytime_test_log_median.toFixed(2) + '. Value base 0.25 x ' + ((DATA.model_contest && DATA.model_contest.board_model === 'challenger') ? DATA.challenger.scale_k3 : DATA.scale_k).toFixed(2) + ', the scale the traded tokens imply.' }),
-      el('p', { class: 'sub', text: 'Two layers. (1) The printed range is the value IF it launches, from the older half\'s leave-one-out errors (x' + h.range_lo_factor.toFixed(2) + '–x' + h.range_hi_factor.toFixed(2) + ' Historical range, P20–P80; P10–P90 x' + h.range_lo10_factor.toFixed(2) + '–x' + h.range_hi90_factor.toFixed(2) + '). (2) The propensity band is the launch uncertainty — P10–P90 is not an 80% confidence interval on the airdrop value. On by-time held-out caps, ' + Math.round(h.coverage_central60 * 100) + '% fall inside the printed range, ' + Math.round(h.coverage_1090 * 100) + '% inside P10–P90 — bands cut from the older half only; nominal targets 60% and 80%.' }),
+      el('p', { class: 'sub', text: 'Two layers. (1) The printed range is the value IF it launches, from the older half\'s leave-one-out errors (x' + h.range_lo_factor.toFixed(2) + '–x' + h.range_hi_factor.toFixed(2) + ' Historical range, P20–P80; P10–P90 x' + h.range_lo10_factor.toFixed(2) + '–x' + h.range_hi90_factor.toFixed(2) + '), widened by the older half\'s own by-time error multiplier x' + h.range_error_multiplier.toFixed(2) + '. (2) The propensity band is the launch uncertainty — P10–P90 is not an 80% confidence interval on the airdrop value. On by-time held-out caps, ' + Math.round(h.coverage_central60 * 100) + '% fall inside the printed range, ' + Math.round(h.coverage_1090 * 100) + '% inside P10–P90 — bands cut from the older half only; nominal targets 60% and 80%.' }),
       el('p', { class: 'sub', text: '758 protocols, accounted for: ' + accounting + '.' }),
       el('p', { class: 'sub', text: 'Farm verdicts, judged per plan size: Farm needs the 1% net above $10 on the $1,000 plan; Marginal the 3% net above $0 — on $1,000, or on $10,000 when the small plan does not clear it; Skip neither. ' + vc.farm + ' Farm · ' + vc.marginal + ' Marginal · ' + vc.skip + ' Skip. Gas is per transaction — 7 for 30 days, 9 for 45, 11 for 60. Rewards are conditional on launch and a pro-rata drop, not expected returns. Gas sensitivity: at +50%, ' + flip50 + ' of the ' + vc.marginal + ' Marginals become Skip (' + (vc.marginal - flip50) + ' robust); at +100%, ' + flip100 + ' do — the verdicts above do not change. Risks: protocol failure, impermanent loss, bridging costs.' }),
     );

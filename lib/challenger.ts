@@ -1,4 +1,4 @@
-// The Radar-3 challenger, model radar-11: the v3 complex model, re-implemented fresh
+// The Radar-3 challenger, model radar-12: the v3 complex model, re-implemented fresh
 // from its formula — never copied from the v3 code — and validated on the same terms
 // as the flat champion and the radar-9 formula. The challenger is a challenger, not
 // the board: the two-stage rolling gate decides whether it takes the board, exactly as
@@ -25,6 +25,13 @@
 // one of the tie (TVL 0.71, anchor 0.11, growth 0.35, scale 25), and the whole
 // neighbourhood passes — 108/108 variants in the fine grid around it pass the
 // gate — so the win is a plateau, not a spike.
+//
+// Radar-12 changes only the printed ranges: the bands are widened by the error
+// multiplier the training set's own by-time split implies (rangeErrorMultiplier)
+// — the older half's by-time errors run about 1.24x wider than its nested
+// leave-one-out errors, so the unmultiplied bands cover only 45.83% / 68.75% of
+// the by-time held-out caps, below the 50-65% / 75-85% targets. The ranking
+// formula is frozen at the radar-11 retune; no grid search runs in this release.
 //
 // M_c is the RAW category median TVL of the traded tokens — the median of the
 // category's own traded tokens, falling back to the global traded-token median when
@@ -68,7 +75,7 @@ export interface ChallengerConstants {
   median_exponent: number; // anchor TVL exponent, the complement of the TVL one
   growth_weight: number; // weight of the category-relative growth factor
   growth_scale: number; // tanh scale in per cent
-  chain_step: number; // multiplier step per extra chain — 0 in radar-11: the chain factor is off
+  chain_step: number; // multiplier step per extra chain — 0 in radar-12: the chain factor is off
   chain_max_steps: number; // most extra chains that count — inert while chain_step is 0
 }
 
@@ -174,7 +181,7 @@ export function challengerPricedSet(
  * One protocol's value under the challenger formula, with anchors and category
  * medians fitted on the priced set given: round(0.25 x TVL^0.71 x M_c^0.11 x G),
  * with G = 1 + 0.35 x tanh((change_7d - categoryMedian7d) / 25) and no chain
- * factor (chain_step 0 in radar-11). The base is the round 0.25 here — the
+ * factor (chain_step 0 in radar-12). The base is the round 0.25 here — the
  * calibration scale is applied by the caller, never inside this function, so the
  * raw value and the calibrated value stay apart.
  */
@@ -271,6 +278,44 @@ export function challengerNestedLoo(
   };
 }
 
+/** The error multiplier that widens the printed ranges: leave-one-out errors
+ * understate how far a by-time prediction can miss, because the by-time scale is
+ * fitted on older data and the market drifts. The multiplier is estimated from
+ * the training set alone, by splitting it in two by listing date — the first
+ * half fits the challenger and its scale, the second half is priced from it,
+ * exactly the by-time procedure one level down — and taking the ratio of the
+ * P80-P20 widths of the two log-error distributions: the second half's by-time
+ * errors against the first half's nested leave-one-out errors. It only ever
+ * widens (floored at 1: the nested errors are the floor), it is capped at 3
+ * against a degenerate split, and no test sample's market cap ever enters it —
+ * the bands it widens are fixed before the scored half is seen. */
+export function rangeErrorMultiplier(
+  trainDated: SnapshotProtocol[],
+): { multiplier: number; train_n: number; test_n: number } {
+  const fallback = { multiplier: 1, train_n: 0, test_n: 0 };
+  if (trainDated.length < 8) return fallback;
+  const half = Math.floor(trainDated.length / 2);
+  const first = trainDated.slice(0, half);
+  const second = trainDated.slice(half);
+  if (first.length < 4 || second.length < 4) return fallback;
+  const loo = challengerNestedLoo(first);
+  const looSorted = [...loo.logErrors].sort((a, b) => a - b);
+  const looWidth = quantileSorted(looSorted, 0.8) - quantileSorted(looSorted, 0.2);
+  if (!(looWidth > 0)) return fallback;
+  const set = challengerPricedSet(first);
+  const firstLog = first.map((entry) => Math.log(entry.mcap_usd! / challengerValue(entry, set)));
+  const k = Math.exp(medianSorted([...firstLog].sort((a, b) => a - b)) ?? 0);
+  const bytimeErrors = second.map((entry) => {
+    const predicted = Math.max(1, Math.round(challengerValue(entry, set) * k));
+    return Math.log(entry.mcap_usd! / predicted);
+  }).sort((a, b) => a - b);
+  const bytimeWidth = quantileSorted(bytimeErrors, 0.8) - quantileSorted(bytimeErrors, 0.2);
+  if (!(bytimeWidth > 0)) return fallback;
+  const ratio = bytimeWidth / looWidth;
+  if (!Number.isFinite(ratio)) return fallback;
+  return { multiplier: Math.min(3, Math.max(1, ratio)), train_n: first.length, test_n: second.length };
+}
+
 /** What the holdout tests say about the challenger: leave-one-out and by-time
  * against the flat TVL multiple, with nested calibration, and the printed ranges
  * cut from the older half's nested leave-one-out errors and frozen before the
@@ -292,10 +337,13 @@ export interface ChallengerHoldout {
   log_p80: number; // 80th percentile
   log_p90: number; // 90th percentile
   log_p50_raw: number; // median of the raw (pre-calibration) leave-one-out log errors
-  range_lo_factor: number; // exp(P20 of the older half's nested leave-one-out log errors)
+  range_lo_factor: number; // exp(P20 of the older half's nested leave-one-out log errors), widened by the error multiplier
   range_hi_factor: number; // exp(P80)
   range_lo10_factor: number; // exp(P10)
   range_hi90_factor: number; // exp(P90)
+  range_error_multiplier: number; // the older half's own by-time error multiplier (rangeErrorMultiplier), applied to the band log-quantiles
+  range_cal_train_n: number; // tokens in the multiplier's training half (older half's first half)
+  range_cal_test_n: number; // tokens in the multiplier's test half (older half's second half)
   coverage_central60: number; // share of by-time held-out caps inside the printed Historical model error range
   coverage_1090: number; // share inside the printed P10-P90 range
 }
@@ -309,6 +357,7 @@ export function challengerHoldout(
     bytime_train_log_median: 0, bytime_test_log_median: 0,
     log_p10: 0, log_p20: 0, log_p50: 0, log_p80: 0, log_p90: 0, log_p50_raw: 0,
     range_lo_factor: 0, range_hi_factor: 0, range_lo10_factor: 0, range_hi90_factor: 0,
+    range_error_multiplier: 1, range_cal_train_n: 0, range_cal_test_n: 0,
     coverage_central60: 0, coverage_1090: 0,
   };
   const traded = snapshot.protocols
@@ -337,10 +386,18 @@ export function challengerHoldout(
     const olderSorted = [...olderLoo.logErrors].sort((a, b) => a - b);
     if (olderSorted.length > 0) bandLog = olderSorted;
   }
-  const rangeLo = round4(Math.exp(quantileSorted(bandLog, 0.2)));
-  const rangeHi = round4(Math.exp(quantileSorted(bandLog, 0.8)));
-  const rangeLo10 = round4(Math.exp(quantileSorted(bandLog, 0.1)));
-  const rangeHi90 = round4(Math.exp(quantileSorted(bandLog, 0.9)));
+  // The error multiplier: the older half's own by-time errors run wider than its
+  // nested leave-one-out errors (drift the LOO pass cannot see), so the bands are
+  // widened by the ratio the older half itself implies — rangeErrorMultiplier,
+  // computed from the older half alone and fixed before the newer half is scored,
+  // so the coverage below stays a strict held-out number.
+  const olderForCal = dated.length >= 4 ? dated.slice(0, Math.floor(dated.length / 2)) : [];
+  const cal = rangeErrorMultiplier(olderForCal);
+  const m = cal.multiplier;
+  const rangeLo = round4(Math.exp(m * quantileSorted(bandLog, 0.2)));
+  const rangeHi = round4(Math.exp(m * quantileSorted(bandLog, 0.8)));
+  const rangeLo10 = round4(Math.exp(m * quantileSorted(bandLog, 0.1)));
+  const rangeHi90 = round4(Math.exp(m * quantileSorted(bandLog, 0.9)));
   let bytimeN = 0;
   let bytimeSplit = '';
   let bytimeMiss = 0;
@@ -397,6 +454,8 @@ export function challengerHoldout(
     log_p80: round4(p80), log_p90: round4(p90), log_p50_raw: round4(p50Raw),
     range_lo_factor: rangeLo, range_hi_factor: rangeHi,
     range_lo10_factor: rangeLo10, range_hi90_factor: rangeHi90,
+    range_error_multiplier: Math.round(m * 10000) / 10000,
+    range_cal_train_n: cal.train_n, range_cal_test_n: cal.test_n,
     coverage_central60: coverageCentral60, coverage_1090: coverage1090,
   };
 }
@@ -477,11 +536,16 @@ export function challengerRolling(
     const trainSet = challengerPricedSet(train);
     const loo = challengerNestedLoo(train);
     const ordered = [...loo.logErrors].sort((x, y) => x - y);
+    // The same error multiplier as the printed bands: the training set's own
+    // by-time errors run wider than its nested leave-one-out errors, so each
+    // block's bands are widened by the ratio its training set implies — prior
+    // data only, never the block.
+    const bm = rangeErrorMultiplier(train).multiplier;
     const ep = {
-      lo: Math.exp(quantileSorted(ordered, 0.2)),
-      hi: Math.exp(quantileSorted(ordered, 0.8)),
-      lo10: Math.exp(quantileSorted(ordered, 0.1)),
-      hi90: Math.exp(quantileSorted(ordered, 0.9)),
+      lo: Math.exp(bm * quantileSorted(ordered, 0.2)),
+      hi: Math.exp(bm * quantileSorted(ordered, 0.8)),
+      lo10: Math.exp(bm * quantileSorted(ordered, 0.1)),
+      hi90: Math.exp(bm * quantileSorted(ordered, 0.9)),
     };
     const trainChallengerLog = train.map((entry) => Math.log(entry.mcap_usd! / challengerValue(entry, trainSet)));
     const kRadar3 = Math.exp(medianSorted(trainChallengerLog.sort((x, y) => x - y)) ?? 0);

@@ -1,4 +1,4 @@
-// Token Radar's scoring model, release radar-11: a sealed snapshot goes in, a ranked board comes out.
+// Token Radar's scoring model, release radar-12: a sealed snapshot goes in, a ranked board comes out.
 //
 // Which protocols make the board. The board always carries every slug the snapshot's watchlist
 // names — that list is the floor, never the ceiling — and on top of it the early radar adds
@@ -166,7 +166,7 @@ export const MODEL_V2: ModelConstantsV2 = { // radar-2, comparison only
 };
 
 /** The model release label, the one the dashboard shows. */
-export const MODEL_VERSION: string = 'radar-11';
+export const MODEL_VERSION: string = 'radar-12';
 
 /** Live-token rows in the dashboard's Live token view, by market cap. */
 export const LIVE_ROWS: number = 24;
@@ -565,7 +565,7 @@ export interface ModelContestRow {
   loo_median_miss: number; // median miss, nested leave-one-out
   bytime_median_miss: number; // median miss, by-time held-out half
   historical_dev: string | null; // platform dev score from an earlier release, different batch — e.g. '0.881 · 12W/0D/0L (v3)'; null when never submitted as a main board
-  v12_dev: string | null; // null until the platform scores this release
+  v13_dev: string | null; // null until the platform scores this release
 }
 
 /** The three-model contest: the table, the rank correlations between the models,
@@ -627,7 +627,7 @@ export interface RadarData {
   live_size: number; // live-token row count
   live: LiveRow[]; // live-token protocols, by market cap
   rows: RadarRow[]; // ranked rows, compact form
-  comparison: ModelComparison; // radar-2 versus radar-11, computed by the build
+  comparison: ModelComparison; // radar-2 versus radar-12, computed by the build
   challenger: ChallengerValidation; // the Radar-3 challenger's full validation, same terms as the champion
   model_contest: ModelContest; // Flat, Radar-3 and Radar-9 on the same snapshot and the same gate
   propensity: PropensityModel; // the fitted tokenization-propensity score, so the page recomputes every row's score
@@ -2502,7 +2502,7 @@ export function buildRadar(
         rolling_better_123: null, rolling_veto: true,
         loo_median_miss: holdout.loo_flat_median_miss,
         bytime_median_miss: holdout.bytime_flat_median_miss,
-        historical_dev: '0.825432 · 10W/1D/1L (v8, different batch)', v12_dev: null,
+        historical_dev: '0.825432 · 10W/1D/1L (v8, different batch)', v13_dev: null,
       },
       {
         model: 'Radar-3', rolling_pooled_miss: challenger.rolling.pooled_miss_123,
@@ -2510,14 +2510,14 @@ export function buildRadar(
         rolling_veto: challenger.rolling.veto,
         loo_median_miss: challenger.holdout.loo_median_miss,
         bytime_median_miss: challenger.holdout.bytime_median_miss,
-        historical_dev: '0.881 · 12W/0D/0L (v3, different batch)', v12_dev: null,
+        historical_dev: '0.881 · 12W/0D/0L (v3, different batch)', v13_dev: null,
       },
       {
         model: 'Radar-9', rolling_pooled_miss: rolling.pooled_miss_by_alpha[4],
         rolling_better_123: radar9Better123, rolling_veto: radar9Veto,
         loo_median_miss: holdoutRadar9.loo_median_miss,
         bytime_median_miss: holdoutRadar9.bytime_median_miss,
-        historical_dev: null, v12_dev: null,
+        historical_dev: null, v13_dev: null,
       },
     ],
     spearman_flat_radar3: spearman(flatRankBySlug, radar3RankBySlug),
